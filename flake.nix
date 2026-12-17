@@ -143,6 +143,7 @@
 
             uv-cuda = p8n.uv.mkShell { accelerator = "cuda12_6"; };
             uv-cuda12_6 = p8n.uv.mkShell { accelerator = "cuda12_6"; };
+            uv-cuda12_8 = p8n.uv.mkShell { accelerator = "cuda12_8"; };
             uv-cuda13_0 = p8n.uv.mkShell { accelerator = "cuda13_0"; };
 
             uv-rocm = p8n.uv.mkShell { accelerator = "rocm"; };
