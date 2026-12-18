@@ -12,7 +12,13 @@
 let
   project = (lib pkgs).uv.readProject ./fixtures/uv2nix-fixture;
   venv = project.mkVenv { editable = false; };
+  # An image from a project read with the attribute-set form must evaluate:
+  # its project arguments (such as `workspaceRoot`) stay out of the image builder.
+  sif =
+    ((lib pkgs).uv.readProject { workspaceRoot = ./fixtures/uv2nix-fixture; }).mkSIF
+      { accelerator = "cpu"; };
 in
+assert builtins.isString (builtins.unsafeDiscardStringContext sif.drvPath);
 pkgs.runCommand "uv2nix-check" {
   passthru = {
     inherit venv;
