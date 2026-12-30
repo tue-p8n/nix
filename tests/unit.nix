@@ -27,12 +27,10 @@ let
         // {
           inherit version;
           outPath = storePath;
+          override = args: build args.symlinkJoin;
         };
     in
-    (build (args: { allowSubstitutes = args.allowSubstitutes or false; }))
-    // {
-      override = args: build args.symlinkJoin;
-    };
+    build (args: { allowSubstitutes = args.allowSubstitutes or false; });
 
   mkMockCudaPackages =
     ver: storePath:
@@ -91,22 +89,24 @@ let
 
   mockPkgs =
     let
+      versions = {
+        "12_6" = null;
+        "12_8" = null;
+        "12_9" = null;
+        "13_0" = null;
+      };
       mkScope =
         ver: storePath:
         let
+          major = lib.versions.major (builtins.replaceStrings [ "_" ] [ "." ] ver);
+          versionedAttr = "cudaPackages_${ver}";
+          majorAttr = "cudaPackages_${major}";
           self = lib.makeExtensible (
-            _final:
+            final:
             {
-              cudaPackages = lib.makeScope lib.callPackageWith (
-                _cudaFinal:
-                (mkMockCudaPackages ver storePath)
-                // {
-                  backendStdenv = {
-                    outPath = "/nix/store/mock-cuda-${ver}-stdenv";
-                  };
-                  pkgs = self;
-                }
-              );
+              cudaPackages = final.${majorAttr};
+              ${majorAttr} = final.${versionedAttr};
+              ${versionedAttr} = cudaScope;
               rocmPackages = mockRocmPackages;
               cacert = { outPath = "/nix/store/mock-cacert"; };
               symlinkJoin = args: { allowSubstitutes = args.allowSubstitutes or false; };
@@ -147,25 +147,27 @@ let
             // (lib.mapAttrs'
               (
                 v: _:
-                lib.nameValuePair "cudaPackages_${builtins.replaceStrings [ "." ] [ "_" ] v}" (
-                  mkScope v "/nix/store/mock-cuda-${builtins.replaceStrings [ "." ] [ "-" ] v}"
+                lib.nameValuePair "cudaPackages_${v}" (
+                  mkScope v "/nix/store/mock-cuda-${v}"
                 )
               )
-              {
-                "12_6" = null;
-                "12_8" = null;
-                "12_9" = null;
-              }
+              (lib.filterAttrs (v: _: v != ver) versions)
             )
           );
+          cudaScope = lib.makeScope lib.callPackageWith (
+            _cudaFinal:
+            (mkMockCudaPackages ver storePath)
+            // {
+              backendStdenv = {
+                outPath = "/nix/store/mock-cuda-${ver}-stdenv";
+              };
+              pkgs = self;
+            }
+          );
         in
-        {
-          inherit self;
-          pkgs = self;
-          cudaPackages = self.cudaPackages;
-        };
+        cudaScope;
     in
-    (mkScope "12_9" "/nix/store/mock-cuda-default").self;
+    (mkScope "12_9" "/nix/store/mock-cuda-default").pkgs;
 
   accelerators =
     accel:
@@ -202,13 +204,53 @@ let
       expr = (accelerators "cuda").pkgs.cudaPackages.cudatoolkit.version;
       expected = "12.9.0";
     };
-    testCudaToolkitAllowsSubstitutes = {
-      expr = (accelerators "cuda12_8").pkgs.cudaPackages.cudatoolkit.allowSubstitutes;
-      expected = true;
+    testCudaToolkitAliasesAllowSubstitutes = {
+      expr =
+        let
+          p = (accelerators "cuda12_8").pkgs;
+        in
+        map (attr: p.${attr}.cudatoolkit.allowSubstitutes) [
+          "cudaPackages"
+          "cudaPackages_12_8"
+          "cudaPackages_12"
+        ];
+      expected = [ true true true ];
     };
-    testCudaDefaultToolkitAllowsSubstitutes = {
-      expr = (accelerators "cuda").pkgs.cudaPackages.cudatoolkit.allowSubstitutes;
-      expected = true;
+    testCudaDefaultToolkitAliasesAllowSubstitutes = {
+      expr =
+        let
+          p = (accelerators "cuda").pkgs;
+        in
+        map (attr: p.${attr}.cudatoolkit.allowSubstitutes) [
+          "cudaPackages"
+          "cudaPackages_12_9"
+          "cudaPackages_12"
+        ];
+      expected = [ true true true ];
+    };
+    testCuda13ToolkitAliasesAllowSubstitutes = {
+      expr =
+        let
+          p = (accelerators "cuda13_0").pkgs;
+        in
+        map (attr: p.${attr}.cudatoolkit.allowSubstitutes) [
+          "cudaPackages"
+          "cudaPackages_13_0"
+          "cudaPackages_13"
+        ];
+      expected = [ true true true ];
+    };
+    testCudaUnselectedToolkitDisallowsSubstitutes = {
+      expr =
+        let
+          p = (accelerators "cuda12_8").pkgs;
+        in
+        map (attr: p.${attr}.cudatoolkit.allowSubstitutes) [
+          "cudaPackages_12_6"
+          "cudaPackages_12_9"
+          "cudaPackages_13_0"
+        ];
+      expected = [ false false false ];
     };
     testCudaStdenvIsBackend = {
       expr = (accelerators "cuda12_6").stdenv.outPath;
