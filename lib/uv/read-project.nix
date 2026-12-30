@@ -744,9 +744,11 @@ let
       ...
     }@args:
     let
+      # mkOCI reads the project arguments itself; merging them into its
+      # arguments would forward keys such as `workspaceRoot` to the image
+      # builder, which rejects them.
       oci = mkOCI (
-        projectArgs
-        // args
+        args
         // {
           inherit
             name
