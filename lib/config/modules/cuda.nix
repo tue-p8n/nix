@@ -49,7 +49,26 @@ in
               }
             '';
 
-      pkgs = selectCudaPkgs this.version;
+      # symlinkJoin defaults to allowSubstitutes = false. Enable substitution
+      # for the merged toolkit outputs without changing other derivations.
+      pkgs = (selectCudaPkgs this.version).extend (
+        final: prev: {
+          cudaPackages = prev.cudaPackages.overrideScope (
+            _: cudaPrev: {
+              cudatoolkit = cudaPrev.cudatoolkit.override {
+                symlinkJoin =
+                  args:
+                  final.symlinkJoin (
+                    args
+                    // {
+                      allowSubstitutes = true;
+                    }
+                  );
+              };
+            }
+          );
+        }
+      );
       version' = builtins.replaceStrings [ "." ] [ "" ] (lib.versions.majorMinor pkgs.cudaPackages.cudatoolkit.version);
     in
     {

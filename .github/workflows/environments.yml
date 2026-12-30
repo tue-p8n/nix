@@ -180,6 +180,10 @@ jobs:
           # push populates the rest, which otherwise cost a from-source NCCL
           # build on every run.
           pushFilter: '-source$'
+          # Store scan includes paths substituted from other caches. Daemon
+          # mode only runs its post-build hook for local builds, so it cannot
+          # populate merged CUDA outputs that came from another cache.
+          useDaemon: false
         continue-on-error: ${{ secrets.CACHIX_AUTH_TOKEN == '' }}
 
       - name: Build ${{ matrix.attr }}

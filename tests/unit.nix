@@ -14,13 +14,30 @@ let
     "libcusparse"
   ];
 
+  mkMockCudatoolkit =
+    ver: storePath:
+    let
+      version = "${builtins.replaceStrings [ "_" ] [ "." ] ver}.0";
+      build =
+        symlinkJoin:
+        (symlinkJoin {
+          name = "cuda-merged-${ver}";
+          paths = [ ];
+        })
+        // {
+          inherit version;
+          outPath = storePath;
+        };
+    in
+    (build (args: { allowSubstitutes = args.allowSubstitutes or false; }))
+    // {
+      override = args: build args.symlinkJoin;
+    };
+
   mkMockCudaPackages =
     ver: storePath:
     {
-      cudatoolkit = {
-        version = "${builtins.replaceStrings [ "_" ] [ "." ] ver}.0";
-        outPath = storePath;
-      };
+      cudatoolkit = mkMockCudatoolkit ver storePath;
     }
     // lib.genAttrs cudaComponents (n: {
       outPath = "${storePath}-${n}";
@@ -74,66 +91,79 @@ let
 
   mockPkgs =
     let
-      mkScope = ver: storePath: rec {
-        cudaPackages = mkMockCudaPackages ver storePath // {
-          backendStdenv = {
-            outPath = "/nix/store/mock-cuda-${ver}-stdenv";
-          };
-          pkgs = self;
-        };
-        pkgs = self;
-        self = {
-          inherit cudaPackages;
-          rocmPackages = mockRocmPackages;
-          cacert = { outPath = "/nix/store/mock-cacert"; };
-          mkShell =
-            let
-              mkSh =
-                args:
-                rec {
-                  name = args.name or "mock-shell";
-                  passthru = args.passthru or { };
-                  inputsFrom = args.inputsFrom or [ ];
-                  packages = args.packages or [ ];
-                  nativeBuildInputs = args.nativeBuildInputs or [ ];
-                  shellHook = args.shellHook or "";
-                  overrideAttrs = f: mkSh (args // f (args // { inherit name passthru inputsFrom packages nativeBuildInputs shellHook; }));
-                };
-            in
+      mkScope =
+        ver: storePath:
+        let
+          self = lib.makeExtensible (
+            _final:
             {
-              __functor = _self: args: mkSh args;
-              override = _: args: mkSh args;
-            };
-          stdenv = {
-            mkDerivation = args: args // { outPath = "/nix/store/mock-${args.name or "drv"}"; };
-            hostPlatform = {
-              system = "x86_64-linux";
-            };
-            outPath = "/nix/store/mock-default-stdenv";
-            cc = {
-              cc = {
-                lib = {
-                  outPath = "/nix/store/mock-libstdcxx";
+              cudaPackages = lib.makeScope lib.callPackageWith (
+                _cudaFinal:
+                (mkMockCudaPackages ver storePath)
+                // {
+                  backendStdenv = {
+                    outPath = "/nix/store/mock-cuda-${ver}-stdenv";
+                  };
+                  pkgs = self;
+                }
+              );
+              rocmPackages = mockRocmPackages;
+              cacert = { outPath = "/nix/store/mock-cacert"; };
+              symlinkJoin = args: { allowSubstitutes = args.allowSubstitutes or false; };
+              mkShell =
+                let
+                  mkSh =
+                    args:
+                    rec {
+                      name = args.name or "mock-shell";
+                      passthru = args.passthru or { };
+                      inputsFrom = args.inputsFrom or [ ];
+                      packages = args.packages or [ ];
+                      nativeBuildInputs = args.nativeBuildInputs or [ ];
+                      shellHook = args.shellHook or "";
+                      overrideAttrs = f: mkSh (args // f (args // { inherit name passthru inputsFrom packages nativeBuildInputs shellHook; }));
+                    };
+                in
+                {
+                  __functor = _self: args: mkSh args;
+                  override = _: args: mkSh args;
+                };
+              stdenv = {
+                mkDerivation = args: args // { outPath = "/nix/store/mock-${args.name or "drv"}"; };
+                hostPlatform = {
+                  system = "x86_64-linux";
+                };
+                outPath = "/nix/store/mock-default-stdenv";
+                cc = {
+                  cc = {
+                    lib = {
+                      outPath = "/nix/store/mock-libstdcxx";
+                    };
+                  };
                 };
               };
-            };
-          };
-        }
-        // (lib.genAttrs rootLibs mkMockLib)
-        // (lib.mapAttrs'
-          (
-            v: _:
-            lib.nameValuePair "cudaPackages_${builtins.replaceStrings [ "." ] [ "_" ] v}" (
-              mkScope v "/nix/store/mock-cuda-${builtins.replaceStrings [ "." ] [ "-" ] v}"
+            }
+            // (lib.genAttrs rootLibs mkMockLib)
+            // (lib.mapAttrs'
+              (
+                v: _:
+                lib.nameValuePair "cudaPackages_${builtins.replaceStrings [ "." ] [ "_" ] v}" (
+                  mkScope v "/nix/store/mock-cuda-${builtins.replaceStrings [ "." ] [ "-" ] v}"
+                )
+              )
+              {
+                "12_6" = null;
+                "12_8" = null;
+                "12_9" = null;
+              }
             )
-          )
-          {
-            "12_6" = null;
-            "12_8" = null;
-            "12_9" = null;
-          }
-        );
-      };
+          );
+        in
+        {
+          inherit self;
+          pkgs = self;
+          cudaPackages = self.cudaPackages;
+        };
     in
     (mkScope "12_9" "/nix/store/mock-cuda-default").self;
 
@@ -171,6 +201,14 @@ let
     testCudaPkgsDefaultIsOuter = {
       expr = (accelerators "cuda").pkgs.cudaPackages.cudatoolkit.version;
       expected = "12.9.0";
+    };
+    testCudaToolkitAllowsSubstitutes = {
+      expr = (accelerators "cuda12_8").pkgs.cudaPackages.cudatoolkit.allowSubstitutes;
+      expected = true;
+    };
+    testCudaDefaultToolkitAllowsSubstitutes = {
+      expr = (accelerators "cuda").pkgs.cudaPackages.cudatoolkit.allowSubstitutes;
+      expected = true;
     };
     testCudaStdenvIsBackend = {
       expr = (accelerators "cuda12_6").stdenv.outPath;
