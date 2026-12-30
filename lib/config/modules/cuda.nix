@@ -49,8 +49,43 @@ in
               }
             '';
 
-      pkgs = selectCudaPkgs this.version;
-      version' = builtins.replaceStrings [ "." ] [ "" ] (lib.versions.majorMinor pkgs.cudaPackages.cudatoolkit.version);
+      selectedPkgs = selectCudaPkgs this.version;
+      selectedVersion = lib.versions.majorMinor selectedPkgs.cudaPackages.cudatoolkit.version;
+      selectedMajor = lib.versions.major selectedVersion;
+      versionedAttr =
+        "cudaPackages_${builtins.replaceStrings [ "." ] [ "_" ] selectedVersion}";
+      majorAttr = "cudaPackages_${selectedMajor}";
+
+      # symlinkJoin defaults to allowSubstitutes = false. Enable substitution
+      # for the merged toolkit outputs without changing other derivations.
+      # Apply the same override to the selected minor and major aliases.
+      pkgs = selectedPkgs.extend (
+        final: prev:
+        let
+          overrideToolkit =
+            scope:
+            scope.overrideScope (
+              _: cudaPrev: {
+                cudatoolkit = cudaPrev.cudatoolkit.override {
+                  symlinkJoin =
+                    args:
+                    final.symlinkJoin (
+                      args
+                      // {
+                        allowSubstitutes = true;
+                      }
+                    );
+                };
+              }
+            );
+        in
+        {
+          cudaPackages = overrideToolkit prev.cudaPackages;
+          ${versionedAttr} = overrideToolkit prev.${versionedAttr};
+          ${majorAttr} = overrideToolkit prev.${majorAttr};
+        }
+      );
+      version' = builtins.replaceStrings [ "." ] [ "" ] selectedVersion;
     in
     {
       inherit pkgs;
